@@ -1,0 +1,37 @@
+services:
+  backend:
+    build:
+      context: ./backend
+    container_name: chatbot-backend
+    command: npm run dev
+    ports:
+      - "3001:3001"
+    environment:
+      - PORT=3001
+      - MAX_HISTORY_MESSAGES=12
+    volumes:
+      - ./backend/src:/app/src
+    models:
+      llm:
+        endpoint_var: LLM_URL
+        model_var: LLM_MODEL
+
+  frontend:
+    build:
+      context: ./frontend
+    container_name: chatbot-frontend
+    environment:
+      - VITE_WS_URL=ws://localhost:3001
+      - CHOKIDAR_USEPOLLING=true
+    volumes:
+      - ./frontend/src:/app/src
+      - ./frontend/index.html:/app/index.html
+    ports:
+      - "5173:5173"
+    depends_on:
+      - backend
+
+models:
+  llm:
+    model: gemma4:E2B
+    context_size: 2048
