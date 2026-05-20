@@ -1,20 +1,50 @@
 services:
-  backend:
+  chatbot-service:
     build:
       context: ./backend
-    container_name: chatbot-backend
+    container_name: chatbot-service
     command: npm run dev
     ports:
       - "3001:3001"
     environment:
       - PORT=3001
       - MAX_HISTORY_MESSAGES=12
+      - TODO_SERVICE_URL=http://todo-service:3002
+      - OPENAI_API_KEY=${OPENAI_API_KEY:-local-dev-key}
+      - OPENAI_BASE_URL=${OPENAI_BASE_URL:-}
+      - OPENAI_MODEL=${OPENAI_MODEL:-}
     volumes:
       - ./backend/src:/app/src
+    depends_on:
+      - todo-service
     models:
       llm:
-        endpoint_var: LLM_URL
+        endpoint_var: OPENAI_BASE_URL
         model_var: LLM_MODEL
+
+  todo-service:
+    build:
+      context: ./todo-service
+    container_name: todo-service
+    command: npm run dev
+    ports:
+      - "3002:3002"
+    environment:
+      - PORT=3002
+      - MONGODB_URI=mongodb://mongodb:27017
+      - MONGODB_DATABASE=agent_todos
+    volumes:
+      - ./todo-service/src:/app/src
+    depends_on:
+      - mongodb
+
+  mongodb:
+    image: mongo:7
+    container_name: chatbot-mongodb
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongodb-data:/data/db
 
   frontend:
     build:
@@ -22,6 +52,7 @@ services:
     container_name: chatbot-frontend
     environment:
       - VITE_WS_URL=ws://localhost:3001
+      - VITE_TODO_API_URL=http://localhost:3002
       - CHOKIDAR_USEPOLLING=true
     volumes:
       - ./frontend/src:/app/src
@@ -29,9 +60,13 @@ services:
     ports:
       - "5173:5173"
     depends_on:
-      - backend
+      - chatbot-service
+      - todo-service
 
 models:
   llm:
     model: gemma4:E2B
     context_size: 2048
+
+volumes:
+  mongodb-data:

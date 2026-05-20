@@ -1,38 +1,642 @@
-# Local LLM Chatbot POC
+# AI Todo Agent Chatbot
 
-A fully local chatbot proof of concept using Docker Model Runner, a Node.js WebSocket backend, and a React + Vite frontend.
+This project is an LLM-powered chatbot that can do two things:
 
-The app streams responses from a local Gemma model to the browser. No external APIs are used by the application at runtime.
+1. Answer normal questions like a regular chatbot.
+2. Perform todo actions from natural language, such as creating a task, listing tasks, or marking a task as completed.
 
-## What This Builds
+The important design rule is: the LLM does not execute business logic. The LLM only decides whether the user is asking for a normal text response or a structured tool call. The backend validates the tool call and executes the real action by calling the todo service.
 
-- A React chat UI running on Vite.
-- A Node.js backend using WebSockets.
-- A local LLM connection through Docker Model Runner.
-- Streaming assistant responses.
-- Per-browser-tab conversation context.
-- Docker-based local development with hot reloading.
+## What Happens In The System
+
+Example user message:
+
+```text
+create a task to prepare saga pattern presentation
+```
+
+High-level flow:
+
+```text
+User
+  -> Frontend chat UI
+  -> Chatbot service
+  -> LLM with tool definitions
+  -> LLM returns create_task tool call
+  -> Chatbot service validates arguments
+  -> Chatbot service calls Todo service
+  -> Todo service stores task in MongoDB
+  -> Chatbot service returns confirmation
+  -> Frontend refreshes task list
+```
+
+If the user asks a normal question, the flow is shorter:
+
+```text
+User
+  -> Frontend chat UI
+  -> Chatbot service
+  -> LLM
+  -> Text response
+  -> Frontend renders assistant message
+```
 
 ## Architecture
 
 ```text
 Browser
-  |
+  | WebSocket chat
+  | HTTP task list refresh
+  v
+Frontend
+
+Frontend
   | WebSocket
   v
-Node.js backend
-  |
-  | HTTP streaming request
+Chatbot service
+  | OpenAI-compatible Chat Completions API with tools
   v
-Docker Model Runner
-  |
+LLM
+
+Chatbot service
+  | HTTP REST calls
   v
-docker.io/gemma4:E2B
+Todo service
+  | MongoDB driver
+  v
+MongoDB
 ```
 
-The frontend only talks to the backend. The backend is responsible for calling the local model and forwarding response chunks to the browser.
+## Services
 
-## Folder Structure
+| Service | Purpose | URL |
+| --- | --- | --- |
+| `frontend` | React UI with todo dashboard and chat | `http://localhost:5173` |
+| `chatbot-service` | Handles chat, calls the LLM, routes tool calls | `http://localhost:3001` |
+| `todo-service` | Owns todo validation, CRUD logic, and MongoDB access | `http://localhost:3002` |
+| `mongodb` | Stores tasks | `mongodb://localhost:27017` |
+
+## Frontend
+
+Location:
+
+```text
+frontend/src/main.jsx
+frontend/src/styles.css
+```
+
+The UI has two panels:
+
+- Left panel: todo dashboard.
+- Right panel: chat interface.
+
+The todo dashboard shows:
+
+- task title
+- task status
+- task id
+- optional due date
+- a `Done` button for pending tasks
+- a `Delete` button for removing tasks
+- a grid/table view switcher
+
+The task id is visible because the chatbot needs an id for update actions. For example:
+
+```text
+complete task 681fabc123...
+```
+
+The chat interface connects to the chatbot service through WebSocket:
+
+```text
+ws://localhost:3001
+```
+
+When the backend sends a `tasks_changed` WebSocket event, the frontend refreshes the task list from:
+
+```text
+GET http://localhost:3002/tasks
+```
+
+While the chatbot service is working on a response, the chat panel shows an animated typing indicator in the assistant message bubble.
+
+## Chatbot Service
+
+Location:
+
+```text
+backend/src
+```
+
+Important files:
+
+| File | Responsibility |
+| --- | --- |
+| `server.js` | Starts Express HTTP API and WebSocket server |
+| `agent/agent.js` | Runs the LLM call and executes validated tool calls |
+| `agent/tools.js` | Defines available LLM tools and validates tool arguments |
+| `llm/openaiClient.js` | Configures the OpenAI-compatible client |
+| `service/todoClient.js` | Calls the todo service API |
+
+The chatbot service exposes:
+
+```text
+POST /chat
+GET /health
+WebSocket /
+```
+
+### POST /chat
+
+Used for direct API calls to the agent.
+
+Request:
+
+```json
+{
+  "user_id": "demo",
+  "message": "create a task to prepare system design notes",
+  "history": []
+}
+```
+
+Response:
+
+```json
+{
+  "response": "Task created successfully: prepare system design notes",
+  "type": "tool",
+  "tool": "create_task",
+  "result": {
+    "duplicate": false,
+    "task": {
+      "id": "681fabc123...",
+      "title": "prepare system design notes",
+      "status": "pending",
+      "created_at": "2026-05-10T...",
+      "due_date": null
+    }
+  },
+  "history": []
+}
+```
+
+For normal questions, the response type is `text`.
+
+### WebSocket Flow
+
+The frontend sends:
+
+```json
+{
+  "user_id": "web-user",
+  "message": "list my pending tasks"
+}
+```
+
+The backend sends events:
+
+```json
+{ "type": "start" }
+{ "type": "chunk", "content": "..." }
+{ "type": "tasks_changed", "tool": "list_tasks" }
+{ "type": "end" }
+```
+
+The current WebSocket response is not token-streamed from the model. It sends the final agent response as one `chunk`. This keeps tool execution simple because the backend must wait until it knows whether the model returned text or a tool call.
+
+## LLM Tool Calling
+
+Tool definitions live in:
+
+```text
+backend/src/agent/tools.js
+```
+
+Available tools:
+
+### create_task
+
+Creates a new todo task.
+
+```json
+{
+  "title": "prepare saga pattern presentation",
+  "due_date": "tomorrow"
+}
+```
+
+Required:
+
+- `title`
+
+Optional:
+
+- `due_date`
+
+### list_tasks
+
+Lists tasks.
+
+```json
+{
+  "status": "pending"
+}
+```
+
+Optional:
+
+- `status`: `pending` or `completed`
+
+### update_task_status
+
+Updates a task status.
+
+```json
+{
+  "id": "681fabc123...",
+  "status": "completed"
+}
+```
+
+Required:
+
+- `id`
+- `status`
+
+Valid statuses:
+
+- `pending`
+- `completed`
+
+### delete_task
+
+Deletes a task by id.
+
+```json
+{
+  "id": "681fabc123..."
+}
+```
+
+Required:
+
+- `id`
+
+## Why The LLM Does Not Execute Logic
+
+The LLM receives tool definitions and returns either:
+
+- regular text, or
+- a structured tool call like `create_task`
+
+The chatbot service is responsible for:
+
+- parsing tool arguments
+- rejecting invalid JSON
+- validating required fields
+- rejecting empty titles
+- rejecting invalid statuses
+- calling the todo service
+- formatting the final user-facing response
+
+This keeps business logic deterministic and testable. The model can choose intent, but the backend owns execution.
+
+## Todo Service
+
+Location:
+
+```text
+todo-service/src
+```
+
+Important files:
+
+| File | Responsibility |
+| --- | --- |
+| `server.js` | Starts Express and connects to MongoDB |
+| `api/taskRoutes.js` | Defines task HTTP routes |
+| `model/task.js` | Task validation and response mapping |
+| `service/taskService.js` | Business rules and idempotency behavior |
+| `repository/taskRepository.js` | MongoDB queries and indexes |
+
+The todo service exposes:
+
+```text
+POST /tasks
+GET /tasks
+PATCH /tasks/:id
+DELETE /tasks/:id
+GET /health
+```
+
+### POST /tasks
+
+Creates a task.
+
+Request:
+
+```json
+{
+  "title": "prepare saga pattern presentation",
+  "due_date": "tomorrow"
+}
+```
+
+Response:
+
+```json
+{
+  "duplicate": false,
+  "task": {
+    "id": "681fabc123...",
+    "title": "prepare saga pattern presentation",
+    "status": "pending",
+    "created_at": "2026-05-10T...",
+    "due_date": "tomorrow"
+  }
+}
+```
+
+### GET /tasks
+
+Lists all tasks:
+
+```text
+GET /tasks
+```
+
+Lists pending tasks:
+
+```text
+GET /tasks?status=pending
+```
+
+### PATCH /tasks/:id
+
+Updates status:
+
+```json
+{
+  "status": "completed"
+}
+```
+
+### DELETE /tasks/:id
+
+Deletes a task and returns the deleted task:
+
+```json
+{
+  "task": {
+    "id": "681fabc123...",
+    "title": "prepare saga pattern presentation",
+    "status": "pending",
+    "created_at": "2026-05-10T...",
+    "due_date": "tomorrow"
+  }
+}
+```
+
+## MongoDB Schema
+
+Collection:
+
+```text
+tasks
+```
+
+Document shape:
+
+```json
+{
+  "_id": "ObjectId",
+  "title": "string",
+  "status": "pending",
+  "created_at": "Date",
+  "due_date": "optional string",
+  "request_hash": "optional string"
+}
+```
+
+Indexes:
+
+```text
+created_at descending
+status ascending
+request_hash unique sparse
+```
+
+`request_hash` is used for idempotency.
+
+## Idempotency
+
+Duplicate task creation is prevented across retries.
+
+The chatbot service generates a hash from:
+
+```text
+user_id + message
+```
+
+It sends that hash to the todo service as:
+
+```text
+Idempotency-Key
+```
+
+The todo service stores the key as `request_hash`. If the same request comes in again, it returns the existing task instead of creating a duplicate.
+
+This is useful when:
+
+- the frontend retries
+- the user double-submits
+- the network fails after the task was created
+- the chatbot service retries the todo API call
+
+## Docker Compose
+
+`docker-compose.yml` starts:
+
+- `chatbot-service`
+- `todo-service`
+- `mongodb`
+- `frontend`
+
+MongoDB data is persisted in:
+
+```text
+mongodb-data
+```
+
+The chatbot service talks to the todo service over Docker's internal network:
+
+```text
+http://todo-service:3002
+```
+
+The todo service talks to MongoDB over Docker's internal network:
+
+```text
+mongodb://mongodb:27017
+```
+
+The browser uses localhost URLs:
+
+```text
+ws://localhost:3001
+http://localhost:3002
+http://localhost:5173
+```
+
+## Run The Stack
+
+Start everything:
+
+```bash
+docker compose up --build
+```
+
+Run in the background:
+
+```bash
+docker compose up --build -d
+```
+
+Stop:
+
+```bash
+docker compose down
+```
+
+Stop and remove MongoDB data:
+
+```bash
+docker compose down -v
+```
+
+View logs:
+
+```bash
+docker compose logs -f chatbot-service
+docker compose logs -f todo-service
+docker compose logs -f frontend
+docker compose logs -f mongodb
+```
+
+## Environment Variables
+
+### Chatbot Service
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `PORT` | `3001` | HTTP and WebSocket port |
+| `OPENAI_API_KEY` | `local-dev-key` | API key for OpenAI or compatible runtime |
+| `OPENAI_BASE_URL` | `https://api.openai.com/v1` or Compose model endpoint | OpenAI-compatible API base URL |
+| `OPENAI_MODEL` | `LLM_MODEL` or `gpt-4.1-mini` | Model used for chat completions |
+| `TODO_SERVICE_URL` | `http://localhost:3002` | Todo service URL |
+| `MAX_HISTORY_MESSAGES` | `12` | Number of recent chat messages to keep |
+| `SYSTEM_PROMPT` | built in | Agent behavior instruction |
+
+### Todo Service
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `PORT` | `3002` | Todo service port |
+| `MONGODB_URI` | `mongodb://localhost:27017` | MongoDB connection string |
+| `MONGODB_DATABASE` | `agent_todos` | MongoDB database name |
+
+### Frontend
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `VITE_WS_URL` | `ws://localhost:3001` | Chatbot WebSocket URL |
+| `VITE_TODO_API_URL` | `http://localhost:3002` | Todo service API URL |
+
+## API Examples
+
+Create a task through the chatbot agent:
+
+```bash
+curl -X POST http://localhost:3001/chat \
+  -H 'Content-Type: application/json' \
+  -d '{"user_id":"demo","message":"create a task to prepare system design notes"}'
+```
+
+Ask a normal question:
+
+```bash
+curl -X POST http://localhost:3001/chat \
+  -H 'Content-Type: application/json' \
+  -d '{"user_id":"demo","message":"what is the saga pattern?"}'
+```
+
+List tasks directly:
+
+```bash
+curl http://localhost:3002/tasks
+```
+
+List pending tasks directly:
+
+```bash
+curl 'http://localhost:3002/tasks?status=pending'
+```
+
+Create a task directly:
+
+```bash
+curl -X POST http://localhost:3002/tasks \
+  -H 'Content-Type: application/json' \
+  -d '{"title":"prepare demo","due_date":"tomorrow"}'
+```
+
+Create a task directly with idempotency:
+
+```bash
+curl -X POST http://localhost:3002/tasks \
+  -H 'Content-Type: application/json' \
+  -H 'Idempotency-Key: demo-request-1' \
+  -d '{"title":"prepare demo","due_date":"tomorrow"}'
+```
+
+Mark a task completed:
+
+```bash
+curl -X PATCH http://localhost:3002/tasks/<task-id> \
+  -H 'Content-Type: application/json' \
+  -d '{"status":"completed"}'
+```
+
+Delete a task:
+
+```bash
+curl -X DELETE http://localhost:3002/tasks/<task-id>
+```
+
+## Observability
+
+The chatbot service logs:
+
+- user input
+- LLM output
+- tool calls
+- todo service failures
+
+The todo service logs:
+
+- API errors
+- validation failures
+- startup failures
+
+Useful log commands:
+
+```bash
+docker compose logs -f chatbot-service
+docker compose logs -f todo-service
+```
+
+## Project Structure
 
 ```text
 .
@@ -40,428 +644,119 @@ The frontend only talks to the backend. The backend is responsible for calling t
 │   ├── Dockerfile
 │   ├── package.json
 │   └── src
+│       ├── agent
+│       │   ├── agent.js
+│       │   └── tools.js
+│       ├── llm
+│       │   └── openaiClient.js
+│       ├── service
+│       │   └── todoClient.js
 │       └── server.js
 ├── frontend
 │   ├── Dockerfile
-│   ├── index.html
 │   ├── package.json
 │   └── src
 │       ├── main.jsx
 │       └── styles.css
-├── docker-compose.yml
-└── README.md
+├── todo-service
+│   ├── Dockerfile
+│   ├── package.json
+│   └── src
+│       ├── api
+│       │   └── taskRoutes.js
+│       ├── model
+│       │   └── task.js
+│       ├── repository
+│       │   └── taskRepository.js
+│       ├── service
+│       │   └── taskService.js
+│       └── server.js
+└── docker-compose.yml
 ```
 
-## Prerequisites
+## Development Notes
 
-- Docker Desktop installed and running.
-- Docker Model Runner enabled in Docker Desktop.
-- The model available in Docker Models:
+The backend and todo service run with:
 
-```text
-docker.io/gemma4:E2B
+```bash
+node --watch
 ```
 
-## Run The App
+The frontend runs with Vite hot reload.
 
-Start the full stack:
+Source folders are mounted into containers, so most code changes are picked up without rebuilding the image.
+
+Rebuild when dependencies change:
 
 ```bash
 docker compose up --build
 ```
-
-Open the frontend:
-
-```text
-http://localhost:5173
-```
-
-Stop the stack:
-
-```bash
-docker compose down
-```
-
-Run in detached mode:
-
-```bash
-docker compose up --build -d
-```
-
-View logs:
-
-```bash
-docker compose logs -f backend
-docker compose logs -f frontend
-```
-
-## Services
-
-| Service | Purpose | URL |
-| --- | --- | --- |
-| `frontend` | React + Vite chat UI | `http://localhost:5173` |
-| `backend` | Node.js WebSocket server | `ws://localhost:3001` |
-| Docker Model Runner | Local model runtime | Injected into backend by Compose |
-
-## Docker Model Runner Setup
-
-The Compose file uses Docker's top-level `models` feature:
-
-```yaml
-models:
-  llm:
-    model: docker.io/gemma4:E2B
-    context_size: 2048
-```
-
-The backend receives these environment variables from Compose:
-
-- `LLM_URL`
-- `LLM_MODEL`
-
-For the current model, the backend calls Docker Model Runner's `/completions` endpoint instead of `/chat/completions`. This was chosen because this model can stream chat output as `reasoning_content`, while `/completions` streams normal answer text as `choices[0].text`.
-
-## Backend
-
-The backend lives in:
-
-```text
-backend/src/server.js
-```
-
-Responsibilities:
-
-- Start a WebSocket server on port `3001`.
-- Accept user messages from the frontend.
-- Keep recent chat history per WebSocket connection.
-- Format the system prompt and recent conversation into a model prompt.
-- Call Docker Model Runner over HTTP.
-- Stream model chunks back to the frontend.
-- Send clear error messages when the model returns an empty response or fails.
-
-Important environment variables:
-
-| Variable | Default | Purpose |
-| --- | --- | --- |
-| `PORT` | `3001` | Backend WebSocket port |
-| `LLM_URL` | Docker Compose injected | Docker Model Runner endpoint |
-| `LLM_MODEL` | Docker Compose injected | Model name |
-| `MAX_HISTORY_MESSAGES` | `12` | Number of recent user/assistant messages to keep |
-| `SYSTEM_PROMPT` | Built-in helpful assistant prompt | Controls assistant behavior |
-
-## Frontend
-
-The frontend lives in:
-
-```text
-frontend/src/main.jsx
-frontend/src/styles.css
-```
-
-Responsibilities:
-
-- Connect to the backend at `ws://localhost:3001`.
-- Send user messages over WebSocket.
-- Render user, assistant, and system messages.
-- Update the latest assistant message as chunks arrive.
-- Reconnect automatically if the backend restarts during development.
-
-Important environment variable:
-
-| Variable | Default | Purpose |
-| --- | --- | --- |
-| `VITE_WS_URL` | `ws://localhost:3001` | WebSocket URL used by the frontend |
-
-## WebSocket Message Flow
-
-Frontend sends:
-
-```json
-{
-  "message": "tell me about python"
-}
-```
-
-Backend sends status:
-
-```json
-{
-  "type": "status",
-  "content": "connected"
-}
-```
-
-Backend starts a response:
-
-```json
-{
-  "type": "start"
-}
-```
-
-Backend streams chunks:
-
-```json
-{
-  "type": "chunk",
-  "content": " Python"
-}
-```
-
-Backend ends a response:
-
-```json
-{
-  "type": "end"
-}
-```
-
-Backend can send errors:
-
-```json
-{
-  "type": "error",
-  "content": "LLM returned an empty response."
-}
-```
-
-## Context Strategy
-
-This POC keeps recent messages in memory inside the backend. The memory is scoped to a single WebSocket connection, which usually means one browser tab.
-
-This is enough for follow-ups like:
-
-- "thanks"
-- "awesome"
-- "what did you mean by that?"
-- "can you explain the second point?"
-
-Current behavior:
-
-- Context is not stored in a database.
-- Context is lost when the backend restarts.
-- Context is lost when the browser reconnects.
-- Context is limited by `MAX_HISTORY_MESSAGES`.
-
-For this POC, in-memory history is the right starting point because it is simple, fast, and fully local.
-
-## Hot Reloading
-
-Hot reloading is enabled for local development.
-
-Backend:
-
-- `backend/src` is mounted into the container.
-- The backend runs `npm run dev`.
-- `npm run dev` uses `node --watch src/server.js`.
-- Backend changes restart the Node process automatically.
-
-Frontend:
-
-- `frontend/src` and `frontend/index.html` are mounted into the container.
-- Vite handles hot module reload.
-- `CHOKIDAR_USEPOLLING=true` is enabled for more reliable file watching in Docker.
-
-Because the frontend has WebSocket reconnect logic, backend restarts during development should not require a full browser refresh in most cases.
 
 ## Troubleshooting
 
-### Browser shows connected but no answer appears
+### Docker cannot start
 
-Check backend logs:
+Make sure Docker Desktop is running.
 
-```bash
-docker compose logs -f backend
-```
+### Chat works but task actions fail
 
-The backend should send either `chunk` messages or an `error` message. If you only see `start` and `end` in the browser network tab, inspect the model response shape. This project currently uses `/completions` because it streams normal text for `docker.io/gemma4:E2B`.
-
-### Backend cannot connect to the model
-
-Confirm Docker Model Runner is enabled and the model is available:
-
-```text
-docker.io/gemma4:E2B
-```
-
-Then restart:
+Check the chatbot service logs:
 
 ```bash
-docker compose down
-docker compose up --build
+docker compose logs -f chatbot-service
 ```
 
-### Frontend does not update after code changes
+Common causes:
 
-Restart the frontend container:
+- LLM endpoint does not support tool calling.
+- `OPENAI_MODEL` is missing or invalid.
+- `TODO_SERVICE_URL` is wrong.
+- Todo service is not running.
+
+### Todo dashboard does not load
+
+Check the todo service:
 
 ```bash
-docker compose restart frontend
+curl http://localhost:3002/health
+curl http://localhost:3002/tasks
 ```
 
-### Backend does not pick up code changes
-
-Restart the backend container:
+Check logs:
 
 ```bash
-docker compose restart backend
+docker compose logs -f todo-service
+docker compose logs -f mongodb
 ```
 
-### Ports are already in use
+### Duplicate tasks are created
 
-The app uses:
+Task creation from the chatbot is idempotent only when the same `user_id` and same message are used. A different message or user id creates a different idempotency key.
 
-- `5173` for frontend
-- `3001` for backend
+### Model answers instead of creating a task
 
-Stop the existing process or change the port mapping in `docker-compose.yml`.
+The model must support OpenAI-style tool calling. If the runtime ignores tools, it may return plain text instead of a tool call.
 
 ## Current Limitations
 
-- No persistent chat history.
-- No user accounts.
-- No multi-user session isolation beyond one WebSocket connection.
+- Chat history is stored in memory per WebSocket connection.
 - No authentication.
-- No file upload support.
-- No markdown renderer.
-- No cancellation button for long responses.
-- No retry button for failed model calls.
-- No automated test suite yet.
-- No production deployment setup.
-- No vector database or RAG.
+- No per-user task ownership in MongoDB yet.
+- No natural date normalization. Due dates are stored as strings.
+- No automated backend test suite yet.
+- WebSocket responses are sent as final messages, not token-by-token model streaming.
+- Task update by natural language requires the user to provide the task id.
+- Task delete by natural language also requires the user to provide the task id.
 
-## Future Improvement Areas
+## Good Next Improvements
 
-### Conversation Persistence
-
-Add a database when chat history should survive page refreshes, backend restarts, or device changes.
-
-Good options:
-
-- SQLite for a simple local-first app.
-- Postgres for a more production-like setup.
-- MongoDB if flexible document-shaped conversation storage is preferred.
-
-### Session Cache
-
-Add Redis when multiple backend replicas need to share short-lived chat state.
-
-Redis is useful for:
-
-- Temporary conversation memory.
-- Rate limiting.
-- Request locks.
-- Multi-instance backend deployments.
-
-For the current single-container local POC, Redis is not necessary.
-
-### Better Prompt Management
-
-Move prompt configuration out of code and into environment variables or prompt files.
-
-Possible additions:
-
-- System prompt editor.
-- Persona presets.
-- Prompt templates.
-- Per-conversation settings.
-
-### Context Window Management
-
-Improve history trimming beyond "last N messages".
-
-Possible strategies:
-
-- Token-based trimming.
-- Summarize older conversation turns.
-- Keep important facts separately.
-- Let the user clear memory.
-
-### Streaming Controls
-
-Add richer streaming behavior.
-
-Possible additions:
-
-- Stop generating button.
-- Retry last message.
-- Regenerate answer.
-- Response timeout handling.
-- Better loading and error states.
-
-### UI Improvements
-
-Improve the chat experience.
-
-Possible additions:
-
-- Markdown rendering.
-- Code block formatting.
-- Copy button for assistant messages.
-- Message timestamps.
-- Clear chat button.
-- Model/status indicator.
-- Responsive sidebar for conversations.
-
-### RAG
-
-Add retrieval-augmented generation when the bot should answer from local documents.
-
-Possible components:
-
-- Local embeddings model.
-- Vector database such as Qdrant, Chroma, LanceDB, or pgvector.
-- Document upload and chunking.
-- Source citations in answers.
-
-### Multi-User Support
-
-Add real session and user boundaries.
-
-Possible additions:
-
-- User IDs.
-- Conversation IDs.
-- Auth.
-- Per-user history.
-- Per-user settings.
-
-### Testing
-
-Add tests around the important behavior.
-
-Good first tests:
-
-- WebSocket message validation.
-- Streaming parser behavior.
-- Empty model response handling.
-- Context prompt construction.
-- Frontend chunk rendering.
-
-### Production Hardening
-
-Prepare the app for a more serious environment.
-
-Possible additions:
-
-- Health checks.
-- Structured logging.
-- Request IDs.
-- Rate limits.
-- CORS/origin checks.
-- Config validation.
-- Graceful shutdown.
-- Smaller production frontend image using static assets.
-
-## Recommended Next Steps
-
-1. Add a "clear chat" button.
-2. Add markdown rendering for assistant responses.
-3. Add SQLite persistence for conversations.
-4. Add a stop-generation button.
-5. Add a small test suite for backend streaming behavior.
+1. Add user ownership to task documents.
+2. Add natural date parsing for due dates.
+3. Add task search by title.
+4. Add automated tests for tool validation and todo service APIs.
+5. Add conversation persistence.
+6. Add a copy button next to task IDs.
 
 
-## Preview 
-
-<video controls src="Screen Recording 2026-04-16 at 7.53.26 PM.mov" title="Title"></video>
+![alt text](image.png)
+<video controls src="llm_todo.mov" title="Title"></video>

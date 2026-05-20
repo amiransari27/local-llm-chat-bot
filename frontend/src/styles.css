@@ -1,6 +1,6 @@
 :root {
-  color: #18201d;
-  background: #f4f5f2;
+  color: #20251f;
+  background: #f5f6f1;
   font-family:
     Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   font-synthesis: none;
@@ -14,7 +14,8 @@
 body {
   margin: 0;
   min-width: 320px;
-  min-height: 100vh;
+  height: 100vh;
+  overflow: hidden;
 }
 
 button,
@@ -22,55 +23,108 @@ textarea {
   font: inherit;
 }
 
+button {
+  border: 0;
+  border-radius: 8px;
+  cursor: pointer;
+  font-weight: 800;
+}
+
 .app-shell {
   display: grid;
-  min-height: 100vh;
-  padding: 24px;
-  background:
-    linear-gradient(135deg, rgba(35, 105, 84, 0.16), transparent 34%),
-    linear-gradient(315deg, rgba(191, 78, 55, 0.14), transparent 34%),
-    #f4f5f2;
-  place-items: center;
+  height: 100vh;
+  grid-template-columns: minmax(280px, 420px) minmax(0, 1fr);
+  gap: 18px;
+  padding: 18px;
+  background: #f5f6f1;
+  overflow: hidden;
+}
+
+.todo-panel,
+.chat-panel {
+  display: grid;
+  min-height: 0;
+  height: calc(100vh - 36px);
+  overflow: hidden;
+  background: #ffffff;
+  border: 1px solid rgba(32, 37, 31, 0.12);
+  border-radius: 8px;
+  box-shadow: 0 18px 46px rgba(32, 37, 31, 0.09);
+}
+
+.todo-panel {
+  grid-template-rows: auto 1fr;
 }
 
 .chat-panel {
-  display: grid;
-  width: min(980px, 100%);
-  height: min(840px, calc(100vh - 48px));
-  overflow: hidden;
-  background: rgba(255, 255, 255, 0.86);
-  border: 1px solid rgba(24, 32, 29, 0.12);
-  border-radius: 8px;
-  box-shadow: 0 24px 70px rgba(24, 32, 29, 0.16);
   grid-template-rows: auto 1fr auto;
 }
 
-.top-bar {
+.panel-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  padding: 20px 22px;
-  border-bottom: 1px solid rgba(24, 32, 29, 0.1);
+  padding: 18px 20px;
+  border-bottom: 1px solid rgba(32, 37, 31, 0.1);
 }
 
-.top-bar h1,
-.top-bar p,
+.panel-header h1,
+.panel-header p,
 .empty-state h2,
 .empty-state p,
-.message p {
+.message p,
+.task-item h2,
+.task-item p,
+.task-note {
   margin: 0;
 }
 
-.top-bar h1 {
+.panel-header h1 {
   font-size: 20px;
   line-height: 1.2;
 }
 
-.top-bar p {
+.panel-header p {
   margin-top: 4px;
-  color: #617068;
+  color: #657064;
   font-size: 14px;
+}
+
+.refresh-button,
+.view-toggle button,
+.task-actions button {
+  flex: 0 0 auto;
+  min-height: 38px;
+  padding: 0 13px;
+  color: #ffffff;
+  background: #28695b;
+}
+
+.todo-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.view-toggle {
+  display: inline-grid;
+  padding: 3px;
+  border: 1px solid rgba(32, 37, 31, 0.12);
+  border-radius: 8px;
+  background: #eef0ea;
+  grid-template-columns: repeat(2, 1fr);
+}
+
+.view-toggle button {
+  min-height: 32px;
+  color: #3f4a42;
+  background: transparent;
+}
+
+.view-toggle button.active {
+  color: #ffffff;
+  background: #28695b;
 }
 
 .status {
@@ -79,7 +133,7 @@ textarea {
   padding: 8px 10px;
   border-radius: 999px;
   color: #ffffff;
-  background: #7b6f61;
+  background: #7d7467;
   font-size: 13px;
   font-weight: 700;
   text-align: center;
@@ -87,32 +141,154 @@ textarea {
 }
 
 .status-connected {
-  background: #236954;
+  background: #28695b;
 }
 
 .status-error,
 .status-disconnected {
-  background: #a54035;
+  background: #a74235;
+}
+
+.task-list,
+.messages {
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.task-list {
+  gap: 10px;
+  padding: 16px;
+}
+
+.view-grid {
+  display: grid;
+  align-content: start;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+}
+
+.view-table {
+  display: block;
+}
+
+.task-note {
+  color: #657064;
+  line-height: 1.5;
+}
+
+.task-item {
+  display: grid;
+  grid-template-rows: 1fr auto;
+  gap: 12px;
+  align-items: start;
+  min-height: 86px;
+  padding: 14px;
+  border: 1px solid rgba(32, 37, 31, 0.11);
+  border-radius: 8px;
+  background: #f7f8f5;
+}
+
+.task-item span {
+  display: inline-block;
+  margin-bottom: 7px;
+  color: #6c5d25;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0;
+  text-transform: uppercase;
+}
+
+.task-item h2 {
+  font-size: 15px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.task-item p {
+  margin-top: 6px;
+  color: #657064;
+  font-size: 13px;
+}
+
+.task-id {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+  overflow-wrap: anywhere;
+}
+
+.task-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.task-actions .delete-button {
+  background: #a74235;
+}
+
+.task-table-wrap {
+  width: 100%;
+  overflow: auto;
+  border: 1px solid rgba(32, 37, 31, 0.11);
+  border-radius: 8px;
+}
+
+.task-table {
+  width: 100%;
+  min-width: 760px;
+  border-collapse: collapse;
+  background: #ffffff;
+}
+
+.task-table th,
+.task-table td {
+  padding: 13px 14px;
+  border-bottom: 1px solid rgba(32, 37, 31, 0.1);
+  font-size: 14px;
+  line-height: 1.4;
+  text-align: left;
+  vertical-align: top;
+}
+
+.task-table th {
+  color: #657064;
+  background: #f7f8f5;
+  font-size: 12px;
+  font-weight: 800;
+  text-transform: uppercase;
+}
+
+.task-table tr:last-child td {
+  border-bottom: 0;
+}
+
+.task-table .task-completed td:first-child {
+  text-decoration: line-through;
+}
+
+.task-completed {
+  opacity: 0.68;
+}
+
+.task-completed h2 {
+  text-decoration: line-through;
 }
 
 .messages {
   display: flex;
   flex-direction: column;
   gap: 14px;
-  overflow-y: auto;
-  padding: 22px;
+  padding: 20px;
 }
 
 .empty-state {
   display: grid;
   height: 100%;
-  color: #617068;
+  color: #657064;
   place-content: center;
   text-align: center;
 }
 
 .empty-state h2 {
-  color: #18201d;
+  color: #20251f;
   font-size: 28px;
 }
 
@@ -129,7 +305,7 @@ textarea {
 .message span {
   display: block;
   margin-bottom: 6px;
-  color: #617068;
+  color: #657064;
   font-size: 12px;
   font-weight: 800;
   letter-spacing: 0;
@@ -157,11 +333,50 @@ textarea {
 .message.user p {
   margin-left: auto;
   color: #ffffff;
-  background: #236954;
+  background: #28695b;
 }
 
 .message.assistant p {
-  background: #e7ebe4;
+  background: #eef0ea;
+}
+
+.message .typing-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 42px;
+  margin: 0;
+}
+
+.message .typing-dots i {
+  display: block;
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: #657064;
+  animation: typing-bounce 900ms ease-in-out infinite;
+}
+
+.message .typing-dots i:nth-child(2) {
+  animation-delay: 120ms;
+}
+
+.message .typing-dots i:nth-child(3) {
+  animation-delay: 240ms;
+}
+
+@keyframes typing-bounce {
+  0%,
+  80%,
+  100% {
+    opacity: 0.35;
+    transform: translateY(0);
+  }
+
+  40% {
+    opacity: 1;
+    transform: translateY(-4px);
+  }
 }
 
 .message.system p {
@@ -173,8 +388,8 @@ textarea {
   display: grid;
   grid-template-columns: 1fr auto;
   gap: 12px;
-  padding: 18px 22px;
-  border-top: 1px solid rgba(24, 32, 29, 0.1);
+  padding: 18px 20px;
+  border-top: 1px solid rgba(32, 37, 31, 0.1);
   background: #ffffff;
 }
 
@@ -182,25 +397,21 @@ textarea {
   width: 100%;
   resize: none;
   padding: 12px 14px;
-  border: 1px solid rgba(24, 32, 29, 0.16);
+  border: 1px solid rgba(32, 37, 31, 0.16);
   border-radius: 8px;
   outline: none;
   line-height: 1.4;
 }
 
 .composer textarea:focus {
-  border-color: #236954;
-  box-shadow: 0 0 0 3px rgba(35, 105, 84, 0.16);
+  border-color: #28695b;
+  box-shadow: 0 0 0 3px rgba(40, 105, 91, 0.15);
 }
 
 .composer button {
   min-width: 96px;
-  border: 0;
-  border-radius: 8px;
   color: #ffffff;
-  background: #bf4e37;
-  cursor: pointer;
-  font-weight: 800;
+  background: #b84d3b;
 }
 
 .composer button:disabled {
@@ -208,32 +419,56 @@ textarea {
   opacity: 0.45;
 }
 
-@media (max-width: 640px) {
+@media (max-width: 840px) {
   .app-shell {
+    grid-template-columns: 1fr;
+    grid-template-rows: minmax(240px, 42vh) minmax(0, 1fr);
     padding: 0;
   }
 
+  .todo-panel,
   .chat-panel {
-    height: 100vh;
-    border: 0;
+    height: auto;
+    min-height: auto;
     border-radius: 0;
   }
 
-  .top-bar {
+  .todo-panel {
+    min-height: 0;
+  }
+
+  .chat-panel {
+    min-height: 0;
+  }
+}
+
+@media (max-width: 560px) {
+  .panel-header,
+  .composer {
+    grid-template-columns: 1fr;
+  }
+
+  .panel-header {
     align-items: flex-start;
     flex-direction: column;
   }
 
-  .status {
-    min-width: 100%;
+  .status,
+  .refresh-button,
+  .todo-toolbar {
+    width: 100%;
+  }
+
+  .todo-toolbar {
+    align-items: stretch;
+    flex-direction: column;
   }
 
   .composer {
-    grid-template-columns: 1fr;
+    display: grid;
   }
 
   .composer button {
     min-height: 44px;
   }
 }
-
